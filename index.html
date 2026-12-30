@@ -195,11 +195,7 @@ const $=id=>document.getElementById(id);
 const shape=(n,a)=>'polygon('+Array.from({length:72},(_,i)=>{
 const t=i/72*Math.PI*2,r=50*(1-a+a*Math.cos(n*(t+Math.PI/2)));
 return (50+r*Math.cos(t)).toFixed(1)+'% '+(50+r*Math.sin(t)).toFixed(1)+'%'}).join()+')';
-const chats=[
-{n:'Аня',s:[8,.07],m:[[0,'Привет! Ты видел новый дизайн?'],[1,'Ещё нет, показывай'],[0,'Фигуры теперь переливаются одна в другую ✨']]},
-{n:'Команда',s:[4,.1],m:[[0,'Созвон в 11:00, не опаздываем'],[1,'Буду']]},
-{n:'Макс',s:[12,.05],m:[[0,'Го в кино в пятницу?']]},
-{n:'Мама',s:[6,.09],m:[[0,'Позвони, как освободишься ❤️']]}];
+const chats=[{n:'Избранное',s:[5,.08],self:true,m:[]}];
 const replies=['Ого, здорово!','Согласен 👍','Расскажи подробнее','Ха-ха, точно','Отлично, договорились','Дай подумать 🤔'];
 let cur=0;
 function list(){
@@ -281,9 +277,9 @@ g.gain.value=.08;o.frequency.value=880;o.connect(g).connect(a.destination);o.sta
 const tabs={chats:'Чаты',people:'Контакты',settings:'Настройки',profile:'Профиль'};
 function go(t){for(const k in tabs)$(k).hidden=k!==t;$('title').textContent=tabs[t];
 [...$('nav').children].forEach(b=>b.dataset.t===t?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
-if(t==='people')$('people').replaceChildren(...chats.map((c,i)=>{if(c.self)return'';
+if(t==='people')$('people').replaceChildren(...chats.map((c,i)=>{if(c.self&&!c.dm)return'';
 const b=document.createElement('button');b.className='chat';
-b.innerHTML='<div class="av"></div><div><b></b><small>был(а) недавно</small></div>';
+b.innerHTML='<div class="av"></div><div><b></b><small>личный чат</small></div>';
 b.firstChild.textContent=c.n[0];b.firstChild.style.clipPath=shape(...c.s);b.querySelector('b').textContent=c.n;
 b.onclick=()=>{cur=i;go('chats');$('app').classList.add('open');list();open()};return b}))}
 [...$('nav').children].forEach(b=>b.onclick=()=>go(b.dataset.t));
@@ -324,6 +320,9 @@ open();apply();go('chats');
 <button class="act" data-a="reply">Ответить</button><button class="act" data-a="edit">Изменить</button><button class="act" data-a="del">Удалить</button><button class="act" data-a="x">Закрыть</button></dialog>
 <script>
 try{const d=JSON.parse(localStorage.getItem('chats'));if(d?.length)chats.splice(0,99,...d)}catch(e){}
+const demo={'Аня':'8,0.07','Команда':'4,0.1','Макс':'12,0.05','Мама':'6,0.09'};
+for(let i=chats.length;i--;)if(demo[chats[i].n]===String(chats[i].s))chats.splice(i,1);
+if(!chats.some(c=>c.n==='Избранное'))chats.push({n:'Избранное',s:[5,.08],self:true,m:[]});
 let sel,reply='',editing;
 const keep=()=>{try{localStorage.setItem('chats',JSON.stringify(chats,(k,v)=>k==='wait'?undefined:v))}catch(e){}};
 $('list').insertAdjacentHTML('beforebegin','<input id="q" placeholder="Поиск" aria-label="Поиск">');
@@ -531,7 +530,7 @@ document.querySelector('header').insertAdjacentHTML('beforeend','<button class="
 const free=()=>chats.findIndex(c=>!c.hidden);
 const veil=()=>[...$('list').children].forEach((b,i)=>{if(chats[i].hidden)b.hidden=true});
 const l0=list;list=()=>{l0();veil()};$('q').addEventListener('input',veil);
-const g0=go;go=t=>{g0(t);if(t==='people'){let k=0;const nodes=[...$('people').children];chats.forEach(c=>{if(c.self)return;const n=nodes[k++];if(n&&c.hidden)n.hidden=true})}};
+const g0=go;go=t=>{g0(t);if(t==='people'){let k=0;const nodes=[...$('people').children];chats.forEach(c=>{if(c.self&&!c.dm)return;const n=nodes[k++];if(n&&c.hidden)n.hidden=true})}};
 const o0=open;open=()=>{o0();const b=!!chats[cur].blocked;$('in').disabled=$('send').disabled=$('plus').disabled=b;
 $('in').placeholder=b?'Вы заблокировали этот чат':'Сообщение';if(b)$('st').textContent='заблокирован'};
 const leave=()=>{cur=Math.max(free(),0);$('app').classList.remove('open')};
