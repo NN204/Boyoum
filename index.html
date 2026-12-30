@@ -790,11 +790,11 @@ app=P.getApp();auth=A.getAuth(app);col=F.collection(F.getFirestore(app),'chats',
 const db=F.getFirestore(app);let subs=[];
 const add=(room,q,u,named)=>{chats.unshift(room);cur++;
 subs.push(room.off=F.onSnapshot(q,snap=>{room.m=snap.docs.map(d=>d.data()).reverse().map(d=>d.uid===u.uid?[1,String(d.text)]:[0,(named?String(d.name||'Гость').slice(0,40)+': ':'')+d.text]);
-if(room.ch){const ids=snap.docs.map(d=>d.id).reverse();room.m.forEach((m,i)=>m[6]={id:ids[i],r:snap.docs[snap.docs.length-1-i].data().reactions||{}})}
+if(room.ch){const ids=snap.docs.map(d=>d.id).reverse();room.m.forEach((m,i)=>m[6]={id:ids[i],r:snap.docs[snap.docs.length-1-i].data().reactions||{},s:snap.docs[snap.docs.length-1-i].data().paid||0,img:snap.docs[snap.docs.length-1-i].data().img,vid:snap.docs[snap.docs.length-1-i].data().video})}
 if(chats[cur]===room)open();list()},()=>note('Нет доступа к чату. Опубликуйте правила Firestore.')))};
 const last=c=>F.query(c,F.orderBy('time','desc'),F.limit(100));
 const claim=()=>{const u=auth.currentUser;if(!u?.displayName)return;const [name,un]=u.displayName.split('|');if(!un)return;
-F.setDoc(F.doc(db,'usernames',un.toLowerCase()),{uid:u.uid,name}).catch(()=>note('Юзернейм @'+un+' занят или правила не опубликованы'))};
+F.setDoc(F.doc(db,'usernames',un.toLowerCase()),{uid:u.uid,name},{merge:true}).catch(()=>note('Юзернейм @'+un+' занят или правила не опубликованы'))};
 new MutationObserver(()=>{if($('reg').hidden)claim()}).observe($('reg'),{attributes:true,attributeFilter:['hidden']});
 $('q').insertAdjacentHTML('afterend','<div id="find" hidden><input id="fu" placeholder="@юзернейм собеседника" aria-label="Юзернейм собеседника" style="width:100%;padding:12px 18px;border-radius:20px;background:var(--card)"><button class="act" id="fb2" style="margin:4px 0 8px">Написать лично</button></div>');
 const general=u=>{const col=F.collection(db,'chats','general','messages');add({n:'Общий чат',cloud:true,self:true,type:'group',general:true,s:[10,.07],m:[],col},last(col),u,true)};
@@ -805,7 +805,13 @@ const watch=u=>subs.push(F.onSnapshot(F.collection(db,'users',u.uid,'channels'),
 const ids=snap.docs.map(d=>d.id);chats.filter(c=>c.ch&&!ids.includes(c.ch)).forEach(forget);
 for(const un of ids){if(chats.some(c=>c.ch===un))continue;const meta=await F.getDoc(F.doc(db,'channels',un));
 if(!meta.exists()||auth.currentUser?.uid!==u.uid||chats.some(c=>c.ch===un))continue;const v=meta.data(),col=F.collection(db,'channels',un,'posts');
-const room={n:String(v.name).slice(0,40),cloud:true,self:true,type:'channel',ch:un,owner:v.owner===u.uid,s:[4,.12],m:[],col};add(room,last(col),u,false);
+const room={n:String(v.name).slice(0,40),cloud:true,self:true,type:'channel',ch:un,owner:v.owner===u.uid,s:[4,.12],m:[],col,pins:[],count:0};add(room,last(col),u,false);
+const posts=room.off,again=()=>{if(chats[cur]===room)open()},quiet=()=>note('Обновите правила Firestore.');
+const s1=F.onSnapshot(F.doc(db,'channels',un),d=>{room.pins=d.data()?.pins||[];room.stars=d.data()?.stars||0;again()},quiet);
+const s2=F.onSnapshot(F.collection(db,'channels',un,'followers'),x=>{room.count=x.size;again()},quiet);
+F.setDoc(F.doc(db,'channels',un,'followers',u.uid),{time:F.serverTimestamp()}).catch(quiet);
+F.setDoc(F.doc(db,'channels',un,'cards',u.uid),{name:String(cfg.pn),user:String(cfg.pu)}).catch(quiet);
+subs.push(s1,s2);room.off=()=>{posts();s1();s2()};
 if(wanted===un){wanted='';show(room)}}open();list()},()=>note('Каналы недоступны. Обновите правила Firestore.')));
 const follow=async un=>{const u=auth.currentUser,have=chats.find(c=>c.ch===un);if(have)return show(have);wanted=un;
 await F.setDoc(F.doc(db,'users',u.uid,'channels',un),{time:F.serverTimestamp()})};
@@ -823,23 +829,99 @@ $('gok').onclick=async()=>{if($('gt').value!=='channel')return make();const u=au
 if(!u)return say('Сначала войдите в аккаунт');if(!name||!/^[a-z0-9_]{4,32}$/.test(un))return say('Нужны название и юзернейм: 4–32 символа, a–z, 0–9, _');
 try{await F.setDoc(F.doc(db,'channels',un),{owner:u.uid,name});await follow(un);$('gn').value=$('gu').value='';say('');$('mk').close()}
 catch(e){say('Юзернейм занят или правила не опубликованы')}};
-document.body.insertAdjacentHTML('beforeend','<dialog id="rdlg" aria-label="Реакция"><div style="display:flex;gap:8px"></div></dialog>');
+document.body.insertAdjacentHTML('beforeend','<dialog id="rdlg" aria-label="Реакция"><div style="display:flex;gap:8px"></div><p style="text-align:center;margin:12px 0 0">Платная реакция</p><div id="paid" style="display:flex;gap:8px"></div><button class="act" id="pbtn"></button><button class="act" id="cbtn">Комментарии</button><button class="act" id="pdel" style="color:#d32f2f">Удалить пост</button></dialog>');
 const EMO=['👍','❤️','😂','🔥'];
-const react=(room,p)=>{const me=auth.currentUser.uid;$('rdlg').firstChild.replaceChildren(...EMO.map(e=>{const b=document.createElement('button');b.textContent=e;b.style.cssText='font-size:30px;width:52px;height:52px;border-radius:50%';if(p.r[me]===e)b.style.background='var(--cont)';
-b.onclick=()=>{$('rdlg').close();F.updateDoc(F.doc(db,'channels',room.ch,'posts',p.id),{['reactions.'+me]:p.r[me]===e?F.deleteField():e}).catch(()=>note('Реакция не сохранилась'))};return b}));$('rdlg').showModal()};
+document.body.insertAdjacentHTML('beforeend','<style>.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chip{min-width:40px;height:34px;padding:0 12px;border-radius:17px;background:var(--bg);color:var(--text);font-size:13px}.chip.on{background:var(--cont);box-shadow:inset 0 0 0 2px var(--pri)}.m em{display:inline-grid;place-items:center;min-width:34px;height:34px;margin-top:6px;border-radius:50%;background:var(--bg)}#cl>div{display:flex;gap:8px;align-items:center;background:var(--card);border-radius:14px;padding:8px 12px;margin-top:4px}#cl span{flex:1;min-width:0;overflow-wrap:anywhere}#cl button{width:34px;height:34px;border-radius:50%;color:#d32f2f;flex:none}</style><dialog id="cm"><h2>Комментарии</h2><p id="cpost"></p><div id="cl"></div><input id="ci" placeholder="Комментарий" aria-label="Комментарий" maxlength="1000" style="margin-top:8px"><button class="act" id="cs">Отправить</button><button class="act" id="cx">Закрыть</button></dialog>');
+let coff;const stopc=()=>{coff?.();coff=null};$('cm').addEventListener('close',stopc);$('cx').onclick=()=>$('cm').close();
+const comments=(room,p,text)=>{stopc();const col=F.collection(db,'channels',room.ch,'posts',p.id,'comments'),me=auth.currentUser.uid;
+$('cpost').textContent=String(text).slice(0,200);$('cl').textContent='';$('ci').value='';
+coff=F.onSnapshot(F.query(col,F.orderBy('time','desc'),F.limit(100)),x=>{$('cl').replaceChildren(...x.docs.slice().reverse().map(d=>{const v=d.data(),r=document.createElement('div'),t=document.createElement('span');t.textContent=String(v.name).slice(0,40)+': '+v.text;r.append(t);
+if(v.uid===me||room.owner){const del=document.createElement('button');del.textContent='✕';del.setAttribute('aria-label','Удалить комментарий');del.onclick=()=>F.deleteDoc(F.doc(db,'channels',room.ch,'posts',p.id,'comments',d.id)).catch(()=>note('Не удалось удалить'));r.append(del)}return r}));
+if(!x.docs.length)$('cl').textContent='Пока нет комментариев'},()=>{$('cl').textContent='Комментарии недоступны. Обновите правила Firestore.'});
+$('cs').onclick=()=>{const v=$('ci').value.trim();if(!v)return;$('ci').value='';F.addDoc(col,{uid:me,name:String(cfg.pn),text:v,time:F.serverTimestamp()}).catch(()=>{$('ci').value=v;$('cl').textContent='Не отправлено. Обновите правила Firestore.'})};
+$('cm').showModal()};
+const react=(room,p,text)=>{const me=auth.currentUser.uid;$('rdlg').firstChild.replaceChildren(...EMO.map(e=>{const b=document.createElement('button');b.textContent=e;b.style.cssText='font-size:30px;width:52px;height:52px;border-radius:50%';if(p.r[me]===e)b.style.background='var(--cont)';
+b.onclick=()=>{$('rdlg').close();F.updateDoc(F.doc(db,'channels',room.ch,'posts',p.id),{['reactions.'+me]:p.r[me]===e?F.deleteField():e}).catch(()=>note('Реакция не сохранилась'))};return b}));
+const pinned=room.pins.some(x=>x.id===p.id);$('pbtn').hidden=!room.owner;$('pbtn').textContent=pinned?'Открепить':'Закрепить';
+$('pbtn').onclick=()=>{$('rdlg').close();const pins=pinned?room.pins.filter(x=>x.id!==p.id):[...room.pins,{id:p.id,text:String(text).slice(0,100)}].slice(-5);
+F.updateDoc(F.doc(db,'channels',room.ch),{pins}).catch(()=>note('Не удалось закрепить. Обновите правила.'))};
+$('paid').replaceChildren(...[1,10,50].map(n=>{const b=document.createElement('button');b.className='act';b.textContent='★ '+n;b.onclick=()=>{$('rdlg').close();pay(room,p,n)};return b}));
+$('cbtn').onclick=()=>{$('rdlg').close();comments(room,p,text)};
+$('pdel').hidden=!room.owner;$('pdel').textContent='Удалить пост';let sure=false;
+$('pdel').onclick=async()=>{if(!sure){sure=true;$('pdel').textContent='Нажмите ещё раз, чтобы удалить';return}$('rdlg').close();
+try{if(p.vid)for(let i=0;i<p.vid;i++)await F.deleteDoc(F.doc(db,'channels',room.ch,'posts',p.id,'chunks',String(i)));await F.deleteDoc(F.doc(db,'channels',room.ch,'posts',p.id));if(pinned)await F.updateDoc(F.doc(db,'channels',room.ch),{pins:room.pins.filter(x=>x.id!==p.id)})}catch(e){note('Не удалось удалить. Обновите правила.')}};
+$('rdlg').showModal()};
 $('rdlg').onclick=e=>{if(e.target===$('rdlg'))$('rdlg').close()};
 const b2=bubble;bubble=(m,f)=>{b2(m,f);const room=chats[cur],p=m[6];if(!room.ch||!p)return;const el=$('msgs').lastChild;
-const t=EMO.map(e=>[e,Object.values(p.r).filter(x=>x===e).length]).filter(x=>x[1]).map(x=>x.join(' ')).join('   ');
-if(t){const em=document.createElement('em');em.textContent=t;el.append(em)}el.onclick=()=>react(room,p)};
+const row=document.createElement('div');row.className='chips';
+const chip=(label,on,f)=>{const c=document.createElement('button');c.className='chip'+(on?' on':'');c.textContent=label;c.onclick=e=>{e.stopPropagation();f()};row.append(c)};
+EMO.forEach(e=>{const n=Object.values(p.r).filter(x=>x===e).length,me=auth.currentUser.uid;if(n)chip(e+' '+n,p.r[me]===e,()=>F.updateDoc(F.doc(db,'channels',room.ch,'posts',p.id),{['reactions.'+me]:p.r[me]===e?F.deleteField():e}).catch(()=>note('Реакция не сохранилась')))});
+if(p.s)chip('★ '+p.s,false,()=>react(room,p,m[1]));chip('Комментарии',false,()=>comments(room,p,m[1]));el.append(row);
+el.onclick=()=>react(room,p,m[1])};
+$('msgs').insertAdjacentHTML('beforebegin','<button id="pinbar" hidden style="text-align:left;padding:8px 16px;margin:0 6px 6px;border-radius:16px;background:var(--cont);flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></button>');
+const many=n=>n%10===1&&n%100!==11?n+' подписчик':n%10>1&&n%10<5&&(n%100<12||n%100>14)?n+' подписчика':n+' подписчиков';
+let turn=0;const o2=open;open=()=>{o2();const r=chats[cur],pins=r.ch?r.pins:[];if(r.ch){$('st').textContent=many(r.count);$('st').hidden=false}
+$('pinbar').hidden=!pins.length;if(!pins.length)return;const i=pins.length-1-turn%pins.length;
+$('pinbar').textContent='Закреплено'+(pins.length>1?' '+(i+1)+'/'+pins.length:'')+': '+pins[i].text;
+$('pinbar').onclick=()=>{const k=r.m.findIndex(m=>m[6]?.id===pins[i].id),el=$('msgs').querySelectorAll('.m')[k];
+if(el){el.scrollIntoView({block:'center',behavior:'smooth'});el.animate?.([{scale:1},{scale:1.08},{scale:1}],500)}else note('Пост слишком старый');
+turn++;const keep=$('msgs').scrollTop;const n=pins.length-1-turn%pins.length;$('pinbar').textContent='Закреплено'+(pins.length>1?' '+(n+1)+'/'+pins.length:'')+': '+pins[n].text;
+const next=pins[n];$('pinbar').onclick=null;setTimeout(()=>open(),700)}};
 const more=$('more').onclick,menu=$('menu').onclick;let sure=false;
 $('more').onclick=()=>{const c=chats[cur];if(!c.type)return more();sure=false;const b=document.createElement('button');b.className='red';b.dataset.a='leave';
 b.innerHTML='<svg viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M15 8l4 4-4 4M19 12H9"/></svg><span></span>';b.lastChild.textContent=c.type==='channel'?'Покинуть канал':'Покинуть группу';$('menu').replaceChildren(b);$('menu').showModal()};
 $('menu').onclick=async e=>{const b=e.target.closest('button');if(b?.dataset.a!=='leave')return menu(e);
 if(!sure){sure=true;b.lastChild.textContent='Нажмите ещё раз, чтобы выйти';return}
 $('menu').close();const c=chats[cur];
-try{if(c.ch)await F.deleteDoc(F.doc(db,'users',auth.currentUser.uid,'channels',c.ch));
+try{if(c.ch){c.off();await F.deleteDoc(F.doc(db,'channels',c.ch,'followers',auth.currentUser.uid));await F.deleteDoc(F.doc(db,'channels',c.ch,'cards',auth.currentUser.uid));await F.deleteDoc(F.doc(db,'users',auth.currentUser.uid,'channels',c.ch))}
 if(c.general){cfg.leftGeneral=true;save();$('back2').hidden=false}
 forget(c);if(!chats.length)chats.push({n:'Избранное',s:[5,.08],self:true,m:[]});$('app').classList.remove('open');open();list()}catch(x){note('Не получилось выйти')}};
+let balance=null,unwallet;
+$('settings').insertAdjacentHTML('afterbegin','<label class="r">★ Мои звёзды<span id="bal">—</span></label>');
+A.onAuthStateChanged(auth,async u=>{unwallet?.();unwallet=null;balance=null;$('bal').textContent='—';if(!u)return;
+const w=F.doc(db,'wallets',u.uid);try{if(!(await F.getDoc(w)).exists())await F.setDoc(w,{stars:200});
+unwallet=F.onSnapshot(w,d=>{balance=d.data()?.stars??0;$('bal').textContent=balance})}catch(e){note('Звёзды недоступны. Обновите правила Firestore.')}});
+const pay=async(room,p,n)=>{if(balance===null)return note('Баланс ещё не загружен');if(balance<n)return note('Не хватает звёзд: у вас '+balance);
+const t=F.writeBatch(db);t.update(F.doc(db,'wallets',auth.currentUser.uid),{stars:F.increment(-n),last:room.ch,post:p.id});
+t.update(F.doc(db,'channels',room.ch),{stars:F.increment(n)});t.update(F.doc(db,'channels',room.ch,'posts',p.id),{paid:F.increment(n)});
+try{await t.commit();note('Отправлено ★ '+n)}catch(e){note('Не получилось отправить звёзды')}};
+const extra=()=>{const room=chats[cur];if(room.dm)return personal(room);if(!room.ch)return;const box=$('winfo'),line=(t,f)=>{const b=document.createElement('button');b.className='act';b.textContent=t;b.onclick=f;box.append(b);return b};
+line('Подписчики: '+room.count+(room.owner?' · показать':''),async e=>{if(!room.owner)return;e.target.disabled=true;
+try{const x=await F.getDocs(F.collection(db,'channels',room.ch,'cards'));x.docs.forEach(d=>{const v=d.data(),row=document.createElement('div');row.textContent=String(v.name).slice(0,40)+' · '+String(v.user).slice(0,34);box.append(row)})}catch(err){note('Обновите правила Firestore.')}});
+if(room.owner){const have=room.stars||0;line(have>=500?'Вывести ★ '+have+' на баланс':'Звёзды канала: ★ '+have+' (вывод от 500)',async e=>{if(have<500)return;e.target.disabled=true;
+const t=F.writeBatch(db);t.update(F.doc(db,'channels',room.ch),{stars:F.increment(-have)});t.update(F.doc(db,'wallets',auth.currentUser.uid),{stars:F.increment(have),last:room.ch});
+try{await t.commit();e.target.textContent='Выведено ★ '+have}catch(err){note('Вывод не удался')}})}};
+const personal=async room=>{const other=room.dm.split('_').find(x=>x!==auth.currentUser.uid);
+try{const pr=await F.getDoc(F.doc(db,'profiles',other)),un=pr.data()?.channel;if(!un||chats[cur]!==room)return;
+const meta=await F.getDoc(F.doc(db,'channels',un));if(!meta.exists()||meta.data().owner!==other||$('winfo').querySelector('.mych'))return;
+const b=document.createElement('button');b.className='act mych';b.textContent='Личный канал: '+String(meta.data().name).slice(0,40);b.onclick=()=>{$('wx').click();follow(un).catch(()=>note('Не удалось открыть канал'))};$('winfo').append(b)}catch(e){note('Обновите правила Firestore.')}};
+$('profile').insertAdjacentHTML('beforeend','<label class="r">Личный канал<select id="mych"><option value="">Без канала</option></select></label>');
+const fill=async()=>{const u=auth.currentUser;if(!u)return;let now='';try{now=(await F.getDoc(F.doc(db,'profiles',u.uid))).data()?.channel||''}catch(e){}
+$('mych').replaceChildren(new Option('Без канала',''),...chats.filter(c=>c.ch&&c.owner).map(c=>new Option(c.n,c.ch)));$('mych').value=now};
+$('nav').querySelector('[data-t=profile]').addEventListener('click',fill);
+$('mych').onchange=()=>F.setDoc(F.doc(db,'profiles',auth.currentUser.uid),{channel:$('mych').value}).then(()=>note('Сохранено')).catch(()=>note('Не удалось. Обновите правила.'));
+$('f').insertAdjacentHTML('afterbegin','<button type="button" class="ib" id="mbtn" aria-label="Фото или видео" hidden><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="5"/><circle cx="9" cy="10" r="1.5"/><path d="M5 18l6-6 8 7"/></svg></button><input type="file" id="mfile" accept="image/*,video/*" hidden>');
+$('mbtn').onclick=()=>$('mfile').click();
+const o3=open;open=()=>{o3();const r=chats[cur];$('mbtn').hidden=!(r.ch&&r.owner);$('plus').hidden=!!r.ch};
+const read=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=no;r.readAsDataURL(f)});
+const shrink=f=>new Promise((ok,no)=>{const img=new Image();img.onload=()=>{const k=Math.min(1,1000/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);ok(c.toDataURL('image/jpeg',.7))};img.onerror=no;img.src=URL.createObjectURL(f)});
+$('mfile').onchange=async()=>{const f=$('mfile').files[0],room=chats[cur];$('mfile').value='';if(!f||!room.ch)return;
+const video=f.type.startsWith('video/');if(video&&f.size>5*1024*1024)return note('Видео должно быть до 5 МБ');
+const caption=$('in').value.trim().slice(0,3999),id=Date.now().toString(36)+Math.random().toString(36).slice(2,8),post={uid:auth.currentUser.uid,name:cfg.pn,reactions:{},text:caption||(video?'🎥 Видео':'📷 Фото')};
+note('Загружаю…');$('mbtn').disabled=true;
+try{if(video){const data=await read(f),n=Math.ceil(data.length/700000);for(let i=0;i<n;i++)await F.setDoc(F.doc(db,'channels',room.ch,'posts',id,'chunks',String(i)),{data:data.slice(i*700000,(i+1)*700000)});post.video=n}
+else{post.img=await shrink(f);if(post.img.length>=900000)throw 0}
+await F.setDoc(F.doc(db,'channels',room.ch,'posts',id),{...post,time:F.serverTimestamp()});$('in').value='';note('Опубликовано')}
+catch(e){note('Не удалось загрузить. Проверьте правила и файл.')}finally{$('mbtn').disabled=false}};
+const vids={};
+const b4=bubble;bubble=(m,f)=>{b4(m,f);const room=chats[cur],p=m[6];if(!room.ch||!p)return;const el=$('msgs').lastChild;
+if(typeof p.img==='string'&&p.img.startsWith('data:image/')){const i=new Image();i.src=p.img;i.alt='Фото';el.prepend(i)}
+if(p.vid){const play=src=>{const v=document.createElement('video');v.src=src;v.controls=true;v.playsInline=true;v.style.cssText='display:block;width:100%;max-width:260px;border-radius:14px';v.onclick=e=>e.stopPropagation();return v};
+if(vids[p.id])return el.prepend(play(vids[p.id]));
+const b=document.createElement('button');b.className='chip';b.textContent='▶ Загрузить видео';b.onclick=async e=>{e.stopPropagation();b.textContent='Загрузка…';
+try{let data='';for(let i=0;i<Math.min(p.vid,12);i++)data+=(await F.getDoc(F.doc(db,'channels',room.ch,'posts',p.id,'chunks',String(i)))).data().data;
+if(!data.startsWith('data:video/'))throw 0;vids[p.id]=data;b.replaceWith(play(data))}catch(x){b.textContent='Не удалось загрузить'}};el.prepend(b)}};
+$('hav').addEventListener('click',extra);$('name').parentNode.addEventListener('click',extra);
 $('fb2').onclick=async()=>{const u=auth.currentUser,un=$('fu').value.trim().replace('@','').toLowerCase();if(!u||!un)return;
 if(un.includes('/'))return note('Такого юзернейма нет');
 try{const r=await F.getDoc(F.doc(db,'usernames',un));if(!r.exists())return note('Пользователь @'+un+' не найден');
