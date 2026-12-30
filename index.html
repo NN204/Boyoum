@@ -774,25 +774,45 @@ ready.then(()=>{if(fb&&!fb.currentUser&&cfg.reg){cfg.reg=false;save();$('reg').h
 (async()=>{
 const drop=()=>{const c=chats[cur];for(let i=chats.length;i--;)if(chats[i].cloud)chats.splice(i,1);cur=Math.max(chats.indexOf(c),0)};
 drop();open();list();
-const o=open;open=()=>{o();const c=!!chats[cur].cloud;$('more').hidden=c;if(c){$('plus').disabled=true;$('st').textContent='все пользователи Boyoum';$('st').hidden=false}else if(!chats[cur].blocked)$('plus').disabled=false};
+const o=open;open=()=>{o();const c=!!chats[cur].cloud;$('more').hidden=c;if(c){$('plus').disabled=true;$('st').textContent=chats[cur].dm?'личный чат':'все пользователи Boyoum';$('st').hidden=false}else if(!chats[cur].blocked)$('plus').disabled=false};
 const b=bubble;bubble=(m,f)=>{b(m,f);if(chats[cur].cloud)$('msgs').lastChild.onclick=null};
 const note=t=>{$('bar').textContent=t;$('bar').classList.add('on');setTimeout(()=>$('bar').classList.remove('on'),4000)};
-let F,A,app,auth,col,stop;
+let F,A,app,auth;
 const local=$('f').onsubmit;
 $('f').onsubmit=e=>{if(!chats[cur].cloud)return local(e);e.preventDefault();
 const text=$('in').value.trim(),u=auth?.currentUser;if(!text||!u)return;
 if(text.length>=4000)return note('Сообщение слишком длинное');
 $('in').value='';$('send').classList.remove('ready');
-F.addDoc(col,{text,uid:u.uid,name:cfg.pn,time:F.serverTimestamp()}).catch(()=>note('Не отправлено. Проверьте правила Firestore.'))};
+F.addDoc(chats[cur].col,{text,uid:u.uid,name:cfg.pn,time:F.serverTimestamp()}).catch(()=>note('Не отправлено. Проверьте правила Firestore.'))};
 try{const v='https://www.gstatic.com/firebasejs/12.0.0/';
 const P=await import(v+'firebase-app.js');A=await import(v+'firebase-auth.js');F=await import(v+'firebase-firestore.js');
 for(let i=0;!P.getApps().length&&i<100;i++)await new Promise(r=>setTimeout(r,100));
 app=P.getApp();auth=A.getAuth(app);col=F.collection(F.getFirestore(app),'chats','general','messages');
-A.onAuthStateChanged(auth,u=>{stop?.();stop=null;drop();
-if(u){const room={n:'Общий чат',cloud:true,self:true,type:'group',s:[10,.07],m:[]};chats.unshift(room);cur++;
-stop=F.onSnapshot(F.query(col,F.orderBy('time','desc'),F.limit(100)),snap=>{
-room.m=snap.docs.map(d=>d.data()).reverse().map(d=>d.uid===u.uid?[1,String(d.text)]:[0,String(d.name||'Гость').slice(0,40)+': '+d.text]);
-if(chats[cur]===room)open();list()},()=>note('Нет доступа к чату. Опубликуйте правила Firestore.'))}
+const db=F.getFirestore(app);let subs=[];
+const add=(room,q,u,named)=>{chats.unshift(room);cur++;
+subs.push(F.onSnapshot(q,snap=>{room.m=snap.docs.map(d=>d.data()).reverse().map(d=>d.uid===u.uid?[1,String(d.text)]:[0,(named?String(d.name||'Гость').slice(0,40)+': ':'')+d.text]);
+if(chats[cur]===room)open();list()},()=>note('Нет доступа к чату. Опубликуйте правила Firestore.')))};
+const last=c=>F.query(c,F.orderBy('time','desc'),F.limit(100));
+const claim=()=>{const u=auth.currentUser;if(!u?.displayName)return;const [name,un]=u.displayName.split('|');if(!un)return;
+F.setDoc(F.doc(db,'usernames',un.toLowerCase()),{uid:u.uid,name}).catch(()=>note('Юзернейм @'+un+' занят или правила не опубликованы'))};
+new MutationObserver(()=>{if($('reg').hidden)claim()}).observe($('reg'),{attributes:true,attributeFilter:['hidden']});
+$('q').insertAdjacentHTML('afterend','<div id="find" hidden><input id="fu" placeholder="@юзернейм собеседника" aria-label="Юзернейм собеседника" style="width:100%;padding:12px 18px;border-radius:20px;background:var(--card)"><button class="act" id="fb2" style="margin:4px 0 8px">Написать лично</button></div>');
+$('fb2').onclick=async()=>{const u=auth.currentUser,un=$('fu').value.trim().replace('@','').toLowerCase();if(!u||!un)return;
+if(un.includes('/'))return note('Такого юзернейма нет');
+try{const r=await F.getDoc(F.doc(db,'usernames',un));if(!r.exists())return note('Пользователь @'+un+' не найден');
+const other=r.data();if(other.uid===u.uid)return note('Это ваш юзернейм');
+const members=[u.uid,other.uid].sort(),id=members.join('_');
+await F.setDoc(F.doc(db,'dm',id),{members,names:{[u.uid]:cfg.pn,[other.uid]:other.name}},{merge:true});
+$('fu').value='';const i=chats.findIndex(c=>c.dm===id);if(i>=0){cur=i;$('app').classList.add('open');open();list()}}
+catch(e){note('Не получилось. Проверьте правила Firestore.')}};
+A.onAuthStateChanged(auth,u=>{subs.forEach(f=>f());subs=[];drop();$('find').hidden=!u;
+if(u){const col=F.collection(db,'chats','general','messages');
+add({n:'Общий чат',cloud:true,self:true,type:'group',s:[10,.07],m:[],col},last(col),u,true);
+const seen=new Set();
+subs.push(F.onSnapshot(F.query(F.collection(db,'dm'),F.where('members','array-contains',u.uid)),snap=>{
+snap.docs.forEach(d=>{if(seen.has(d.id))return;seen.add(d.id);const v=d.data(),other=v.members.find(x=>x!==u.uid),col=F.collection(db,'dm',d.id,'messages');
+add({n:String(v.names?.[other]||'Собеседник').slice(0,40),cloud:true,self:true,dm:d.id,s:[8,.07],m:[],col},last(col),u,false)});open();list()},()=>note('Личные чаты недоступны. Обновите правила Firestore.')));
+claim()}
 open();list()});
 }catch(e){note('Не удалось загрузить Firebase. Проверьте интернет.')}
 })();
